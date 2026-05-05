@@ -122,10 +122,26 @@
   data.Date = new Date().toISOString();
 
   // --- Verdict ---
+  // Order matters: UA-based short-circuits run before string inspection,
+  // because iOS browsers and Firefox lie via WebGL no matter what the renderer says.
   const r = renderer.toUpperCase();
+  const ua = navigator.userAgent;
+  // iPadOS 13+ defaults to Mac UA; detect via touch points + Mac.
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua));
+  // Firefox: require a version digit AND not a Chromium browser (which never
+  // contains "Firefox/" in UA but some embedded webviews append it).
+  const isFirefox = /Firefox\/\d/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
+  const isSpoofedFirefox = / OR SIMILAR$/.test(r);
+
   if (r === 'NO_WEBGL' || r.startsWith('BLOCKED') || r === 'EMPTY' || r.startsWith('ERROR')) {
     verdict.className = 'verdict fail';
     verdict.textContent = '❌ FAIL — no usable GPU string. Auto-detect won\'t work here.';
+  } else if (isIOS) {
+    verdict.className = 'verdict warn';
+    verdict.textContent = '⚠️ iOS — all browsers forced to WebKit, GPU always masked. Manual picker required.';
+  } else if (isFirefox || isSpoofedFirefox) {
+    verdict.className = 'verdict warn';
+    verdict.textContent = '⚠️ Firefox — renderer is spoofed/rounded, not the real GPU. Manual picker required.';
   } else if (
     /APPLE GPU/.test(r) ||
     /^ANGLE \(\)$/.test(renderer) ||
@@ -133,7 +149,7 @@
     /LLVMPIPE/.test(r)
   ) {
     verdict.className = 'verdict warn';
-    verdict.textContent = '⚠️ EXPECTED — generic/masked GPU. Manual picker needed for this device.';
+    verdict.textContent = '⚠️ Masked GPU (Safari / software renderer). Manual picker needed.';
   } else {
     verdict.className = 'verdict pass';
     verdict.textContent = '✅ PASS — real GPU string detected.';
