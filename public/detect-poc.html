@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FPSTuner — Hardware Detect POC</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0a0a0a;
+    color: #e5e5e5;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; color: #fff; }
+  .sub { color: #888; font-size: 13px; margin: 0 0 24px; }
+  .verdict {
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+    margin-bottom: 16px;
+  }
+  .pass { background: #052e16; color: #86efac; border: 1px solid #166534; }
+  .fail { background: #450a0a; color: #fca5a5; border: 1px solid #991b1b; }
+  .warn { background: #422006; color: #fcd34d; border: 1px solid #92400e; }
+  .row {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: 8px 16px;
+    padding: 8px 12px;
+    border-bottom: 1px solid #1a1a1a;
+    font-size: 13px;
+    word-break: break-word;
+  }
+  .row:last-child { border-bottom: none; }
+  .key { color: #888; }
+  .val { color: #fff; }
+  .panel {
+    background: #111;
+    border: 1px solid #222;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    overflow: hidden;
+  }
+  button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { background: #1d4ed8; }
+  button.copied { background: #16a34a; }
+  .hint { font-size: 12px; color: #666; margin-top: 12px; }
+  canvas { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FPSTuner — Hardware Detect POC</h1>
+  <p class="sub">Phase 0 Task 1. Tap "Copy results" and send to Fardin.</p>
+
+  <div id="verdict" class="verdict warn">Detecting…</div>
+
+  <div class="panel" id="results"></div>
+
+  <button id="copy">Copy results</button>
+  <p class="hint">If "Renderer" shows a real GPU name (e.g. "NVIDIA GeForce RTX 3060"), this passes. If it says "BLOCKED" or empty, paste the result anyway — that's the data we need.</p>
+
+  <canvas id="c" width="1" height="1"></canvas>
+</div>
+
+<script>
+(function () {
+  const out = document.getElementById('results');
+  const verdict = document.getElementById('verdict');
+  const data = {};
+
+  // --- WebGL renderer string (the big one) ---
+  let renderer = 'NO_WEBGL';
+  let vendor = 'NO_WEBGL';
+  let webglVersion = 'none';
+  try {
+    const canvas = document.getElementById('c');
+    let gl = canvas.getContext('webgl2');
+    if (gl) webglVersion = 'webgl2';
+    if (!gl) {
+      gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      if (gl) webglVersion = 'webgl1';
+    }
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || 'EMPTY');
+        vendor = String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || 'EMPTY');
+      } else {
+        renderer = 'BLOCKED_NO_EXTENSION';
+        vendor = 'BLOCKED_NO_EXTENSION';
+      }
+    }
+  } catch (e) {
+    renderer = 'ERROR: ' + e.message;
+  }
+
+  data.Renderer = renderer;
+  data.Vendor = vendor;
+  data.WebGL = webglVersion;
+  data.UserAgent = navigator.userAgent;
+  data.Platform = navigator.platform || '(unknown)';
+  data.CPUCores = navigator.hardwareConcurrency || '(unknown)';
+  data.RAM_GB = navigator.deviceMemory || '(unknown)';
+  data.Screen = window.screen.width + 'x' + window.screen.height + ' @ ' + window.devicePixelRatio + 'x';
+  data.Language = navigator.language;
+  data.Date = new Date().toISOString();
+
+  // --- Verdict ---
+  const r = renderer.toUpperCase();
+  if (r === 'NO_WEBGL' || r.startsWith('BLOCKED') || r === 'EMPTY' || r.startsWith('ERROR')) {
+    verdict.className = 'verdict fail';
+    verdict.textContent = '❌ FAIL — no usable GPU string. Auto-detect won\'t work here.';
+  } else if (
+    /APPLE GPU/.test(r) ||
+    /^ANGLE \(\)$/.test(renderer) ||
+    /SWIFTSHADER/.test(r) ||
+    /LLVMPIPE/.test(r)
+  ) {
+    verdict.className = 'verdict warn';
+    verdict.textContent = '⚠️ EXPECTED — generic/masked GPU. Manual picker needed for this device.';
+  } else {
+    verdict.className = 'verdict pass';
+    verdict.textContent = '✅ PASS — real GPU string detected.';
+  }
+
+  // --- Render rows ---
+  for (const [key, val] of Object.entries(data)) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const k = document.createElement('div');
+    k.className = 'key';
+    k.textContent = key;
+    const v = document.createElement('div');
+    v.className = 'val';
+    v.textContent = String(val);
+    row.appendChild(k);
+    row.appendChild(v);
+    out.appendChild(row);
+  }
+
+  // --- Copy button ---
+  const btn = document.getElementById('copy');
+  btn.addEventListener('click', async () => {
+    const text = Object.entries(data).map(([k, v]) => k + ': ' + v).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = '✓ Copied — paste & send';
+      btn.classList.add('copied');
+      setTimeout(() => {
+        btn.textContent = 'Copy results';
+        btn.classList.remove('copied');
+      }, 2500);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      btn.textContent = '✓ Copied (legacy)';
+    }
+  });
+})();
+</script>
+</body>
+</html>
